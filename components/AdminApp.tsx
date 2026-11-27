@@ -17,8 +17,9 @@ const EVENT_KEYS: EventKey[] = [
   "pheras",
 ];
 
-type MessageType = "rsvp" | "invite" | "event" | "custom";
+type MessageType = "kirtanUpdate" | "rsvp" | "invite" | "event" | "custom";
 const MESSAGE_TYPES: { key: MessageType; label: string }[] = [
+  { key: "kirtanUpdate", label: "Kirtan date & venue update" },
   { key: "rsvp", label: "RSVP reminder" },
   { key: "invite", label: "Invite" },
   { key: "event", label: "Event details" },
@@ -27,6 +28,14 @@ const MESSAGE_TYPES: { key: MessageType; label: string }[] = [
 
 // {name} and {code} are placeholders, filled in per-guest when a link is built.
 function buildTemplate(type: MessageType, eventKey: EventKey | ""): string {
+  if (type === "kirtanUpdate") {
+    return (
+      "Hi {name}! 🙏 A quick update about the Kirtan for Neha & Jay's wedding - the date has changed. " +
+      "It is now on *Friday, 4th December 2026, 6:00 PM onwards*.\n\n" +
+      "A gentle heads-up on the venue: it's *ISKCON Chowpatty (South Mumbai), BV Hall, Ground Floor* - not ISKCON Juhu.\n\n" +
+      "Looking forward to seeing you there!"
+    );
+  }
   if (type === "invite") {
     let msg = "Hi {name}! You're warmly invited to Neha & Jay's wedding celebrations 💛 Your invite code is {code} - RSVP";
     msg += SITE_URL ? ` at ${SITE_URL}` : "";
@@ -48,9 +57,29 @@ function fillTemplate(template: string, name: string, code: string): string {
   return template.replace(/\{name\}/g, name.split(" ")[0]).replace(/\{code\}/g, code);
 }
 
+// Opens the installed WhatsApp app (Mac, Windows, phone) straight into that guest's chat,
+// with the message typed in and ready to send.
 function whatsappLink(phone: string, template: string, name: string, code: string): string {
   const digits = phone.replace(/[^\d]/g, "");
+  return `whatsapp://send?phone=${digits}&text=${encodeURIComponent(fillTemplate(template, name, code))}`;
+}
+
+// Fallback for a device without the WhatsApp app: opens WhatsApp Web in the browser.
+function whatsappWebLink(phone: string, template: string, name: string, code: string): string {
+  const digits = phone.replace(/[^\d]/g, "");
   return `https://wa.me/${digits}?text=${encodeURIComponent(fillTemplate(template, name, code))}`;
+}
+
+function emailSubject(type: MessageType, eventKey: EventKey | ""): string {
+  if (type === "kirtanUpdate") return "Kirtan update - new date and venue details";
+  if (type === "event" && eventKey) return `Reminder: ${EVENT_MAP[eventKey].name}`;
+  return "Neha & Jay's wedding";
+}
+
+function emailLink(email: string, subject: string, template: string, name: string, code: string): string {
+  // WhatsApp's *bold* markers read oddly in an email, so drop them.
+  const body = fillTemplate(template, name, code).replace(/\*/g, "");
+  return `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
 const EVENT_SHORT: Record<EventKey, string> = {
@@ -192,9 +221,11 @@ export default function AdminApp() {
   const [invitingId, setInvitingId] = useState<number | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [showReminders, setShowReminders] = useState(false);
-  const [messageType, setMessageType] = useState<MessageType>("rsvp");
+  const [messageType, setMessageType] = useState<MessageType>("kirtanUpdate");
   const [messageEvent, setMessageEvent] = useState<EventKey | "">("");
-  const [messageDraft, setMessageDraft] = useState(buildTemplate("rsvp", ""));
+  const [messageDraft, setMessageDraft] = useState(buildTemplate("kirtanUpdate", ""));
+  const [selectEvent, setSelectEvent] = useState<EventKey | "">("");
+  const [sentIds, setSentIds] = useState<Set<number>>(new Set());
 
   function changeMessageType(type: MessageType) {
     setMessageType(type);
@@ -439,7 +470,21 @@ export default function AdminApp() {
     setShowReminders(true);
   }
 
+  function selectInvitedTo(eventKey: EventKey | "") {
+    setSelectEvent(eventKey);
+    if (!eventKey) return;
+    setSelectedIds(
+      new Set(rows.filter((r) => r.invited.includes(eventKey) && (r.phone || r.email)).map((r) => r.id))
+    );
+    setShowReminders(true);
+  }
+
+  function markOpened(id: number) {
+    setSentIds((s) => new Set(s).add(id));
+  }
+
   function clearSelection() {
+    setSelectEvent("");
     setSelectedIds(new Set());
     setShowReminders(false);
   }
@@ -680,7 +725,7 @@ export default function AdminApp() {
             </div>
           </Collapsible>
 
-          <Collapsible title="Send reminders" subtitle="Compose a WhatsApp message, pick guests, and send.">
+          <Collapsible title="Send reminders" subtitle="Compose a WhatsApp message, pick guests, and send." defaultOpen>
             <div className="mb-4">
               <div className="text-[15.5px] text-inkSoft font-medium mb-1">Reminder message</div>
               <div className="text-[14px] text-inkMuted mb-3">
@@ -719,7 +764,7 @@ export default function AdminApp() {
               <textarea
                 value={messageDraft}
                 onChange={(e) => setMessageDraft(e.target.value)}
-                rows={3}
+                rows={6}
                 placeholder={messageType === "custom" ? "Write your message… use {name} and {code} as placeholders." : ""}
                 className="w-full p-2.5 border border-borderInput rounded-[2px] bg-white text-ink text-[14.5px]"
               />
@@ -735,6 +780,18 @@ export default function AdminApp() {
               >
                 Select all pending
               </button>
+              <select
+                value={selectEvent}
+                onChange={(e) => selectInvitedTo(e.target.value as EventKey | "")}
+                className="px-2.5 py-2 border border-maroon rounded-[2px] bg-transparent text-maroon text-[13px] tracking-[.1em] uppercase cursor-pointer"
+              >
+                <option value="">Select everyone invited to…</option>
+                {EVENT_KEYS.map((key) => (
+                  <option key={key} value={key}>
+                    {EVENT_MAP[key].name}
+                  </option>
+                ))}
+              </select>
               {selectedIds.size > 0 && (
                 <>
                   <button
@@ -757,8 +814,18 @@ export default function AdminApp() {
               <div className="bg-parchment border border-border rounded-sm p-4">
                 <div className="text-[15.5px] text-inkSoft font-medium mb-1">Send WhatsApp messages</div>
                 <div className="text-[14px] text-inkMuted mb-4">
-                  Each button opens WhatsApp with the message above pre-filled for that guest - you still
-                  tap send yourself in WhatsApp. Guests with no phone number on file are skipped.
+                  <strong className="text-inkSoft font-medium">WhatsApp</strong> opens the WhatsApp app
+                  (on your Mac or phone) straight into that guest&apos;s chat with the message typed in -
+                  just press Enter to send. <strong className="text-inkSoft font-medium">Email</strong> opens
+                  your mail app with the same message. Buttons turn grey once opened, so you can see who is
+                  done. If the app doesn&apos;t open, use <em>web</em> for WhatsApp Web instead.
+                  <span className="block mt-1">
+                    {[
+                      `${selectedGuests.filter((r) => r.phone).length} with a phone`,
+                      `${selectedGuests.filter((r) => !r.phone && r.email).length} with email only`,
+                      `${selectedGuests.filter((r) => sentIds.has(r.id)).length} opened so far`,
+                    ].join(" · ")}
+                  </span>
                 </div>
                 <div className="flex flex-col gap-2 max-h-[360px] overflow-y-auto pr-1">
                   {selectedGuests.map((r) => (
@@ -767,23 +834,47 @@ export default function AdminApp() {
                       className="flex items-center justify-between gap-3 px-3 py-2 bg-creamCard rounded-sm text-[14.5px] text-inkSoft"
                     >
                       <span>
+                        {sentIds.has(r.id) && <span className="text-[#2E7D5B]">✓ </span>}
                         {r.name}
-                        {!r.phone && <span className="text-inkMuted"> — no phone on file</span>}
+                        {!r.phone && !r.email && <span className="text-inkMuted"> — no phone or email on file</span>}
                       </span>
-                      {r.phone ? (
-                        <a
-                          href={whatsappLink(r.phone, messageDraft, r.name, r.code)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="shrink-0 px-3 py-1.5 bg-[#2E7D5B] text-cream border-none rounded-[2px] text-[12.5px] tracking-[.1em] uppercase no-underline"
-                        >
-                          WhatsApp
-                        </a>
-                      ) : (
-                        <span className="shrink-0 px-3 py-1.5 text-[12.5px] tracking-[.1em] uppercase text-inkMuted">
-                          Skipped
-                        </span>
-                      )}
+                      <span className="shrink-0 flex items-center gap-2">
+                        {r.phone && (
+                          <>
+                            <a
+                              href={whatsappLink(r.phone, messageDraft, r.name, r.code)}
+                              onClick={() => markOpened(r.id)}
+                              className={`px-3 py-1.5 text-cream border-none rounded-[2px] text-[12.5px] tracking-[.1em] uppercase no-underline ${
+                                sentIds.has(r.id) ? "bg-[#9AA89F]" : "bg-[#2E7D5B]"
+                              }`}
+                            >
+                              WhatsApp
+                            </a>
+                            <a
+                              href={whatsappWebLink(r.phone, messageDraft, r.name, r.code)}
+                              onClick={() => markOpened(r.id)}
+                              target="_blank"
+                              rel="noreferrer"
+                              title="Open in WhatsApp Web instead"
+                              className="text-[12px] text-inkMuted underline"
+                            >
+                              web
+                            </a>
+                          </>
+                        )}
+                        {r.email && (
+                          <a
+                            href={emailLink(r.email, emailSubject(messageType, messageEvent), messageDraft, r.name, r.code)}
+                            onClick={() => markOpened(r.id)}
+                            className="px-3 py-1.5 bg-transparent border border-maroon text-maroon rounded-[2px] text-[12.5px] tracking-[.1em] uppercase no-underline"
+                          >
+                            Email
+                          </a>
+                        )}
+                        {!r.phone && !r.email && (
+                          <span className="px-3 py-1.5 text-[12.5px] tracking-[.1em] uppercase text-inkMuted">Skipped</span>
+                        )}
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -878,8 +969,6 @@ export default function AdminApp() {
                       {r.phone && (
                         <a
                           href={whatsappLink(r.phone, messageDraft, r.name, r.code)}
-                          target="_blank"
-                          rel="noreferrer"
                           title={`Send ${r.name} a WhatsApp message`}
                           className="shrink-0 text-[12px] tracking-[.06em] uppercase text-[#2E7D5B] border-none no-underline"
                         >
