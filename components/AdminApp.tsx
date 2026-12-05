@@ -83,17 +83,31 @@ function fillTemplate(template: string, g: GuestFields): string {
     .replace(/\{room\}/g, g.room?.number || "");
 }
 
+// WhatsApp needs the full international number. Numbers saved without a country code
+// (e.g. 9833222444 or 09967605067) are treated as Indian mobiles, otherwise WhatsApp
+// reports them as "not on WhatsApp".
+function waNumber(phone: string): string {
+  let d = phone.replace(/[^\d]/g, "");
+  if (d.startsWith("00")) d = d.slice(2);
+  if (d.length === 11 && d.startsWith("0")) d = "91" + d.slice(1);
+  if (d.length === 10 && /^[6-9]/.test(d)) d = "91" + d;
+  return d;
+}
+
 // Opens the installed WhatsApp app (Mac, Windows, phone) straight into that guest's chat,
-// with the message typed in and ready to send.
-function whatsappLink(phone: string, template: string, g: GuestFields): string {
-  const digits = phone.replace(/[^\d]/g, "");
-  return `whatsapp://send?phone=${digits}&text=${encodeURIComponent(fillTemplate(template, g))}`;
+// with the message typed in and ready to send. With no number, WhatsApp opens with the
+// message ready and you pick the contact yourself.
+function whatsappLink(phone: string | null, template: string, g: GuestFields): string {
+  const text = encodeURIComponent(fillTemplate(template, g));
+  return phone ? `whatsapp://send?phone=${waNumber(phone)}&text=${text}` : `whatsapp://send?text=${text}`;
 }
 
 // Fallback for a device without the WhatsApp app: opens WhatsApp Web in the browser.
-function whatsappWebLink(phone: string, template: string, g: GuestFields): string {
-  const digits = phone.replace(/[^\d]/g, "");
-  return `https://wa.me/${digits}?text=${encodeURIComponent(fillTemplate(template, g))}`;
+function whatsappWebLink(phone: string | null, template: string, g: GuestFields): string {
+  const text = encodeURIComponent(fillTemplate(template, g));
+  return phone
+    ? `https://wa.me/${waNumber(phone)}?text=${text}`
+    : `https://api.whatsapp.com/send?text=${text}`;
 }
 
 function emailSubject(type: MessageType, eventKey: EventKey | ""): string {
@@ -265,6 +279,12 @@ export default function AdminApp() {
   const [selectEvent, setSelectEvent] = useState<EventKey | "">("");
   const [sentIds, setSentIds] = useState<Set<number>>(new Set());
   const [skippedIds, setSkippedIds] = useState<Set<number>>(new Set());
+  // per-guest "send to a different number" (this session only, unless saved)
+  const [altPhones, setAltPhones] = useState<Record<number, string>>({});
+  const [altEditing, setAltEditing] = useState<number | null>(null);
+  const [altDraft, setAltDraft] = useState("");
+  const [altSaving, setAltSaving] = useState(false);
+  const [lastOpenedId, setLastOpenedId] = useState<number | null>(null);
 
   function changeMessageType(type: MessageType) {
     setMessageType(type);
@@ -538,10 +558,67 @@ export default function AdminApp() {
 
   function markOpened(id: number) {
     setSentIds((s) => new Set(s).add(id));
+    setLastOpenedId(id);
+  }
+
+  // Undo a ✓ when a message didn't actually go (e.g. WhatsApp said "not on WhatsApp");
+  // the guest goes back into the "Open next guest" queue.
+  function unmarkOpened(id: number) {
+    setSentIds((s) => {
+      const next = new Set(s);
+      next.delete(id);
+      return next;
+    });
+    setSkippedIds((s) => {
+      const next = new Set(s);
+      next.delete(id);
+      return next;
+    });
   }
 
   function skipGuest(id: number) {
     setSkippedIds((s) => new Set(s).add(id));
+  }
+
+  function sendNumber(r: AdminRow): string | null {
+    return altPhones[r.id] || r.phone || null;
+  }
+
+  function startAlt(r: AdminRow) {
+    setAltEditing(r.id);
+    setAltDraft(altPhones[r.id] || "");
+  }
+
+  function useAlt(id: number) {
+    const v = altDraft.trim();
+    setAltPhones((m) => {
+      const next = { ...m };
+      if (v) next[id] = v;
+      else delete next[id];
+      return next;
+    });
+    setAltEditing(null);
+  }
+
+  async function saveAltAsPhone(id: number) {
+    const v = altDraft.trim();
+    if (!v) return;
+    setAltSaving(true);
+    const res = await fetch(`/api/admin/guests/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "phone", phone: v }),
+    });
+    setAltSaving(false);
+    if (res.ok) {
+      setRows((rs) => rs.map((r) => (r.id === id ? { ...r, phone: v } : r)));
+      setAltPhones((m) => {
+        const next = { ...m };
+        delete next[id];
+        return next;
+      });
+      setAltEditing(null);
+    }
   }
 
   function restartQueue() {
@@ -558,12 +635,14 @@ export default function AdminApp() {
   const selectedGuests = rows.filter((r) => selectedIds.has(r.id));
   const needsRoom = usesRoom(messageDraft);
   // "Open next guest": everyone selected who can actually be sent this message
-  const queue = selectedGuests.filter((r) => (r.phone || r.email) && !(needsRoom && !r.room?.number));
+  const queue = selectedGuests.filter(
+    (r) => (sendNumber(r) || r.email) && !(needsRoom && !r.room?.number)
+  );
   const queueDone = queue.filter((r) => sentIds.has(r.id) || skippedIds.has(r.id)).length;
   const nextGuest = queue.find((r) => !sentIds.has(r.id) && !skippedIds.has(r.id)) || null;
   const nextLink = nextGuest
-    ? nextGuest.phone
-      ? whatsappLink(nextGuest.phone, messageDraft, nextGuest)
+    ? sendNumber(nextGuest)
+      ? whatsappLink(sendNumber(nextGuest), messageDraft, nextGuest)
       : emailLink(nextGuest.email || "", emailSubject(messageType, messageEvent), messageDraft, nextGuest)
     : "";
 
@@ -938,8 +1017,19 @@ export default function AdminApp() {
                           </a>
                           <span className="text-[15.5px] text-inkSoft">
                             Next: <strong className="font-medium">{nextGuest.name}</strong>
-                            <span className="text-inkMuted"> {nextGuest.phone ? "(WhatsApp)" : "(email)"}</span>
+                            <span className="text-inkMuted">
+                              {" "}
+                              {sendNumber(nextGuest) ? `(WhatsApp ${sendNumber(nextGuest)})` : "(email)"}
+                            </span>
                           </span>
+                          <a
+                            href={whatsappLink(null, messageDraft, nextGuest)}
+                            onClick={() => markOpened(nextGuest.id)}
+                            title="Open WhatsApp with the message typed in, and choose the contact yourself"
+                            className="px-3 py-1.5 bg-transparent border border-[#2E7D5B] text-[#2E7D5B] rounded-[2px] text-[12.5px] tracking-[.1em] uppercase no-underline"
+                          >
+                            Pick contact
+                          </a>
                           <button
                             onClick={() => skipGuest(nextGuest.id)}
                             className="px-3 py-1.5 bg-transparent border border-borderInput rounded-[2px] text-inkSoft text-[12.5px] tracking-[.1em] uppercase cursor-pointer"
@@ -962,6 +1052,21 @@ export default function AdminApp() {
                         )}
                       </span>
                     </div>
+                    {lastOpenedId !== null && sentIds.has(lastOpenedId) && (
+                      <div className="mt-2 text-[13.5px] text-inkMuted">
+                        Last opened: {rows.find((x) => x.id === lastOpenedId)?.name}.{" "}
+                        <button
+                          onClick={() => {
+                            unmarkOpened(lastOpenedId);
+                            setLastOpenedId(null);
+                          }}
+                          className="bg-transparent border-none p-0 text-[13.5px] text-maroon underline cursor-pointer"
+                        >
+                          Didn&apos;t go through? Undo
+                        </button>{" "}
+                        - then try <em>Pick contact</em> or <em>Other number</em> for them below.
+                      </div>
+                    )}
                     <div className="mt-2.5 h-1.5 bg-border rounded-full overflow-hidden">
                       <div
                         className="h-full bg-[#2E7D5B] transition-all"
@@ -985,48 +1090,105 @@ export default function AdminApp() {
                         {sentIds.has(r.id) && <span className="text-[#2E7D5B]">✓ </span>}
                         {skippedIds.has(r.id) && !sentIds.has(r.id) && <span className="text-inkMuted">skipped · </span>}
                         {r.name}
-                        {!r.phone && !r.email && <span className="text-inkMuted"> — no phone or email on file</span>}
-                      </span>
-                      <span className="shrink-0 flex items-center gap-2">
-                        {needsRoom && !r.room?.number && (
-                          <span className="px-3 py-1.5 text-[12.5px] tracking-[.1em] uppercase text-inkMuted">No room yet</span>
-                        )}
-                        {r.phone && !(needsRoom && !r.room?.number) && (
-                          <>
-                            <a
-                              href={whatsappLink(r.phone, messageDraft, r)}
-                              onClick={() => markOpened(r.id)}
-                              className={`px-3 py-1.5 text-cream border-none rounded-[2px] text-[12.5px] tracking-[.1em] uppercase no-underline ${
-                                sentIds.has(r.id) ? "bg-[#9AA89F]" : "bg-[#2E7D5B]"
-                              }`}
-                            >
-                              WhatsApp
-                            </a>
-                            <a
-                              href={whatsappWebLink(r.phone, messageDraft, r)}
-                              onClick={() => markOpened(r.id)}
-                              target="_blank"
-                              rel="noreferrer"
-                              title="Open in WhatsApp Web instead"
-                              className="text-[12px] text-inkMuted underline"
-                            >
-                              web
-                            </a>
-                          </>
-                        )}
-                        {r.email && !(needsRoom && !r.room?.number) && (
-                          <a
-                            href={emailLink(r.email, emailSubject(messageType, messageEvent), messageDraft, r)}
-                            onClick={() => markOpened(r.id)}
-                            className="px-3 py-1.5 bg-transparent border border-maroon text-maroon rounded-[2px] text-[12.5px] tracking-[.1em] uppercase no-underline"
+                        {(sentIds.has(r.id) || skippedIds.has(r.id)) && (
+                          <button
+                            onClick={() => unmarkOpened(r.id)}
+                            title="Not actually sent? Clear the tick and put them back in the queue"
+                            className="ml-2 bg-transparent border-none p-0 text-[12.5px] text-maroon underline cursor-pointer"
                           >
-                            Email
-                          </a>
+                            undo ✓
+                          </button>
                         )}
-                        {!r.phone && !r.email && (
-                          <span className="px-3 py-1.5 text-[12.5px] tracking-[.1em] uppercase text-inkMuted">Skipped</span>
+                        {altPhones[r.id] ? (
+                          <span className="text-inkMuted"> — sending to {altPhones[r.id]}</span>
+                        ) : (
+                          !r.phone && !r.email && <span className="text-inkMuted"> — no phone or email on file</span>
                         )}
                       </span>
+                      {needsRoom && !r.room?.number ? (
+                        <span className="px-3 py-1.5 text-[12.5px] tracking-[.1em] uppercase text-inkMuted">No room yet</span>
+                      ) : altEditing === r.id ? (
+                        <span className="shrink-0 flex flex-wrap items-center gap-2">
+                          <input
+                            value={altDraft}
+                            onChange={(e) => setAltDraft(e.target.value)}
+                            onKeyDown={(e) => e.key === "Enter" && useAlt(r.id)}
+                            placeholder="+91 98765 43210"
+                            autoFocus
+                            className="w-[170px] px-2 py-1 border border-borderInput rounded-[2px] bg-white text-ink text-[14px]"
+                          />
+                          <button
+                            onClick={() => useAlt(r.id)}
+                            className="px-2.5 py-1 bg-[#2E7D5B] text-cream border-none rounded-[2px] text-[12px] tracking-[.08em] uppercase cursor-pointer"
+                          >
+                            Use
+                          </button>
+                          <button
+                            onClick={() => saveAltAsPhone(r.id)}
+                            disabled={altSaving || !altDraft.trim()}
+                            title="Use this number and save it as their phone number"
+                            className="px-2.5 py-1 bg-transparent border border-[#2E7D5B] text-[#2E7D5B] rounded-[2px] text-[12px] tracking-[.08em] uppercase cursor-pointer disabled:opacity-50"
+                          >
+                            {altSaving ? "Saving…" : "Use & save"}
+                          </button>
+                          <button
+                            onClick={() => setAltEditing(null)}
+                            className="bg-transparent border-none p-0 text-[12px] text-inkMuted underline cursor-pointer"
+                          >
+                            cancel
+                          </button>
+                        </span>
+                      ) : (
+                        <span className="shrink-0 flex flex-wrap items-center justify-end gap-2">
+                          {sendNumber(r) && (
+                            <>
+                              <a
+                                href={whatsappLink(sendNumber(r), messageDraft, r)}
+                                onClick={() => markOpened(r.id)}
+                                className={`px-3 py-1.5 text-cream border-none rounded-[2px] text-[12.5px] tracking-[.1em] uppercase no-underline ${
+                                  sentIds.has(r.id) ? "bg-[#9AA89F]" : "bg-[#2E7D5B]"
+                                }`}
+                              >
+                                WhatsApp
+                              </a>
+                              <a
+                                href={whatsappWebLink(sendNumber(r), messageDraft, r)}
+                                onClick={() => markOpened(r.id)}
+                                target="_blank"
+                                rel="noreferrer"
+                                title="Open in WhatsApp Web instead"
+                                className="text-[12px] text-inkMuted underline"
+                              >
+                                web
+                              </a>
+                            </>
+                          )}
+                          <a
+                            href={whatsappLink(null, messageDraft, r)}
+                            onClick={() => markOpened(r.id)}
+                            title="Open WhatsApp with the message typed in, and choose the contact yourself"
+                            className="px-2.5 py-1.5 bg-transparent border border-[#2E7D5B] text-[#2E7D5B] rounded-[2px] text-[12px] tracking-[.08em] uppercase no-underline"
+                          >
+                            Pick contact
+                          </a>
+                          <button
+                            onClick={() => startAlt(r)}
+                            title="Send to a different number"
+                            className="px-2.5 py-1.5 bg-transparent border border-borderInput text-inkSoft rounded-[2px] text-[12px] tracking-[.08em] uppercase cursor-pointer"
+                          >
+                            {altPhones[r.id] ? "Change number" : "Other number"}
+                          </button>
+                          {r.email && (
+                            <a
+                              href={emailLink(r.email, emailSubject(messageType, messageEvent), messageDraft, r)}
+                              onClick={() => markOpened(r.id)}
+                              className="px-3 py-1.5 bg-transparent border border-maroon text-maroon rounded-[2px] text-[12.5px] tracking-[.1em] uppercase no-underline"
+                            >
+                              Email
+                            </a>
+                          )}
+                        </span>
+                      )}
                     </div>
                   ))}
                 </div>

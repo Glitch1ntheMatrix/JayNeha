@@ -38,6 +38,8 @@ const INVITED_COLUMN: Partial<Record<EventKey, string>> = {
  *     -- lets a host record/clear a guest's RSVP for one event, for guests
  *        who replied outside the site (phone, WhatsApp, in person).
  *        null clears the answer back to pending.
+ *   { type: "phone", phone: string }
+ *     -- saves a guest's phone number (used for WhatsApp messages).
  *   { type: "invite", eventKey: EventKey, on: boolean }
  *     -- adds or removes a guest from an event's invite list. For djNight
  *        this sets dj_night_override (same field the "dj" type uses); for
@@ -83,6 +85,17 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       .eq("id", guestId);
     if (error) {
       return NextResponse.json({ error: "Could not update DJ Night list." }, { status: 500 });
+    }
+  } else if (body.type === "phone") {
+    if (typeof body.phone !== "string" || body.phone.trim().length > 40) {
+      return NextResponse.json({ error: "Invalid phone number." }, { status: 400 });
+    }
+    const { error } = await supabaseAdmin
+      .from("guests")
+      .update({ phone: body.phone.trim() || null })
+      .eq("id", guestId);
+    if (error) {
+      return NextResponse.json({ error: "Could not update phone number." }, { status: 500 });
     }
   } else if (body.type === "message") {
     if (typeof body.actioned !== "boolean") {
