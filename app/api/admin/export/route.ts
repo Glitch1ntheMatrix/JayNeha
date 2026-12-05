@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { verifyAdminSession } from "@/lib/session";
-import { supabaseAdmin } from "@/lib/supabase";
+import { fetchAllRows, supabaseAdmin } from "@/lib/supabase";
 import { djOn } from "@/lib/guest";
 import { EventKey, GuestRow, RsvpResponseRow } from "@/lib/types";
 import { INVITED_COLUMN_BY_KEY } from "@/lib/events";
@@ -33,9 +33,11 @@ export async function GET() {
     return NextResponse.json({ error: "Could not load guests." }, { status: 500 });
   }
 
-  const { data: responses, error: responsesError } = await supabaseAdmin
-    .from("rsvp_responses")
-    .select("*");
+  const { data: responses, error: responsesError } = await fetchAllRows<RsvpResponseRow>(
+    "rsvp_responses",
+    "*",
+    ["guest_id", "event_key"]
+  );
   if (responsesError) {
     return NextResponse.json({ error: "Could not load RSVP responses." }, { status: 500 });
   }

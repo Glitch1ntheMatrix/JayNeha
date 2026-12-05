@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyAdminSession } from "@/lib/session";
-import { supabaseAdmin } from "@/lib/supabase";
+import { fetchAllRows, supabaseAdmin } from "@/lib/supabase";
 
 /**
  * Remembers which guests a message has been sent to (or skipped for) from the
@@ -21,9 +21,11 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
   if (req.nextUrl.searchParams.get("summary")) {
-    const { data, error } = await supabaseAdmin
-      .from("message_sends")
-      .select("message_key, status, updated_at");
+    const { data, error } = await fetchAllRows<{ message_key: string; status: string; updated_at: string }>(
+      "message_sends",
+      "message_key, status, updated_at",
+      ["message_key", "guest_id"]
+    );
     if (error) return NextResponse.json({ error: "Could not load sends." }, { status: 500 });
     const summary: Record<string, number> = {};
     let lastKey: string | null = null;
