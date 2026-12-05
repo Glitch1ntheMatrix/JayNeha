@@ -33,7 +33,7 @@ function buildTemplate(type: MessageType, eventKey: EventKey | ""): string {
   if (type === "room") {
     let msg =
       "Hi {name}! 🏨 Your room for Neha & Jay's wedding at Ikshana Resort, Lonavala is ready.\n\n" +
-      "*Room {room}* - {roomType}\nCheck-in: {checkIn}\n\n";
+      "*Room {room}*\nCheck-in: {checkIn}\n\n";
     msg += SITE_URL
       ? `You can also find this on ${SITE_URL} with your invite code {code}. `
       : "You can also find this on the wedding website with your invite code {code}. ";
@@ -599,6 +599,7 @@ export default function AdminApp() {
   }
 
   function toggleSelected(id: number) {
+    setSelectNote("");
     setSelectedIds((s) => {
       const next = new Set(s);
       if (next.has(id)) next.delete(id);
@@ -607,12 +608,29 @@ export default function AdminApp() {
     });
   }
 
-  function selectPending() {
-    setSelectedIds(new Set(rows.filter((r) => r.answered < r.totalInvited).map((r) => r.id)));
-    setShowReminders(true);
+  // Who the chosen message is meant for.
+  function inAudience(r: AdminRow): boolean {
+    if (messageType === "room") return Boolean(r.room?.number);
+    if (messageType === "kirtanUpdate") return r.invited.includes("kirtan") && r.events.kirtan !== "no";
+    if (messageType === "event" && messageEvent) {
+      return r.invited.includes(messageEvent) && r.events[messageEvent] !== "no";
+    }
+    if (messageType === "rsvp") return r.invited.some((k) => !r.events[k]);
+    return !notComing(r);
+  }
+
+  const [selectNote, setSelectNote] = useState("");
+
+  function selectNotSent() {
+    const ids = rows.filter((r) => inAudience(r) && !sentIds.has(r.id) && !skippedIds.has(r.id)).map((r) => r.id);
+    setSelectedIds(new Set(ids));
+    setSelectEvent("");
+    setShowReminders(ids.length > 0);
+    setSelectNote(ids.length ? "" : "Everyone this message is for has already been sent it ✓");
   }
 
   function selectWithRoom() {
+    setSelectNote("");
     setSelectEvent("");
     // everyone with a room - guests with no number on file can still be sent via "Pick contact"
     setSelectedIds(new Set(rows.filter((r) => r.room?.number).map((r) => r.id)));
@@ -620,6 +638,7 @@ export default function AdminApp() {
   }
 
   function selectInvitedTo(eventKey: EventKey | "") {
+    setSelectNote("");
     setSelectEvent(eventKey);
     if (!eventKey) return;
     setSelectedIds(
@@ -633,12 +652,40 @@ export default function AdminApp() {
   }
 
   // Ticks are saved per message, so they're still there when the list is opened again.
-  function saveSend(guestId: number, status: "sent" | "skipped" | null, sentTo?: string) {
+  const [saveError, setSaveError] = useState("");
+
+  // keepalive lets the request finish even while the browser hands over to WhatsApp / Mail.
+  function saveSend(guestId: number, status: "sent" | "skipped" | null, sentTo?: string, attempt = 0) {
     fetch("/api/admin/sends", {
       method: status ? "POST" : "DELETE",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(status ? { key: messageKey, guestId, status, sentTo } : { key: messageKey, guestId }),
-    }).catch(() => {});
+      keepalive: true,
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error(String(res.status));
+        setSaveError("");
+      })
+      .catch(() => {
+        if (attempt < 2) setTimeout(() => saveSend(guestId, status, sentTo, attempt + 1), 1500);
+        else setSaveError("A tick couldn't be saved - check your connection; it will show again after a refresh if it didn't save.");
+      });
+  }
+
+  // Tick first, then open WhatsApp / Mail. Opening the app from a normal link can make the
+  // browser start leaving the page, which dropped ticks and left the page half-redrawn.
+  function openAndTick(e: React.MouseEvent<HTMLAnchorElement>, id: number, sentTo?: string) {
+    const url = e.currentTarget.getAttribute("href") || "";
+    e.preventDefault();
+    if (url.startsWith("http")) {
+      window.open(url, "_blank", "noopener"); // new tabs must open straight away or get blocked
+      markOpened(id, sentTo);
+      return;
+    }
+    markOpened(id, sentTo);
+    window.setTimeout(() => {
+      window.location.href = url;
+    }, 60);
   }
 
   function markOpened(id: number, sentTo?: string) {
@@ -726,6 +773,7 @@ export default function AdminApp() {
   }
 
   function clearSelection() {
+    setSelectNote("");
     setSelectEvent("");
     setSelectedIds(new Set());
     setShowReminders(false);
@@ -1041,10 +1089,10 @@ export default function AdminApp() {
                 {selectedIds.size > 0 ? `${selectedIds.size} guest${selectedIds.size === 1 ? "" : "s"} selected` : "Select guests below to send reminders"}
               </div>
               <button
-                onClick={selectPending}
+                onClick={selectNotSent}
                 className="px-3.5 py-2 bg-transparent border border-maroon rounded-[2px] text-maroon text-[13px] tracking-[.1em] uppercase cursor-pointer"
               >
-                Select all pending
+                Select everyone not sent yet
               </button>
               <button
                 onClick={selectWithRoom}
@@ -1082,6 +1130,14 @@ export default function AdminApp() {
               )}
             </div>
 
+            {selectNote && (
+              <div className="mb-4 px-4 py-3 bg-creamCard border border-[#2E7D5B]/40 rounded-sm text-[14.5px] text-[#2E7D5B]">
+                {selectNote}
+              </div>
+            )}
+            {saveError && (
+              <div className="mb-4 px-4 py-3 bg-errorBg border-l-2 border-maroon text-[14.5px] text-errorText">{saveError}</div>
+            )}
             {showReminders && selectedGuests.length > 0 && (
               <div className="bg-parchment border border-border rounded-sm p-4">
                 <div className="text-[15.5px] text-inkSoft font-medium mb-1">Send WhatsApp messages</div>
@@ -1112,8 +1168,7 @@ export default function AdminApp() {
                         <>
                           <a
                             href={nextLink}
-                            onClick={() => markOpened(nextGuest.id, sendNumber(nextGuest) || nextGuest.email || "picked in WhatsApp")}
-                            onAuxClick={(e) => e.button === 1 && markOpened(nextGuest.id, sendNumber(nextGuest) || nextGuest.email || "picked in WhatsApp")}
+                            onClick={(e) => openAndTick(e, nextGuest.id, sendNumber(nextGuest) || nextGuest.email || "picked in WhatsApp")}
                             autoFocus
                             className="px-5 py-3 bg-[#2E7D5B] text-cream rounded-[2px] text-[14px] tracking-[.12em] uppercase no-underline"
                           >
@@ -1132,8 +1187,7 @@ export default function AdminApp() {
                           </span>
                           <a
                             href={whatsappLink(null, messageDraft, nextGuest)}
-                            onClick={() => markOpened(nextGuest.id, "picked in WhatsApp")}
-                            onAuxClick={(e) => e.button === 1 && markOpened(nextGuest.id, "picked in WhatsApp")}
+                            onClick={(e) => openAndTick(e, nextGuest.id, "picked in WhatsApp")}
                             title="Open WhatsApp with the message typed in, and choose the contact yourself"
                             className="px-3 py-1.5 bg-transparent border border-[#2E7D5B] text-[#2E7D5B] rounded-[2px] text-[12.5px] tracking-[.1em] uppercase no-underline"
                           >
@@ -1189,7 +1243,7 @@ export default function AdminApp() {
                     </div>
                   </div>
                 )}
-                <div className="flex flex-col gap-2 max-h-[360px] overflow-y-auto pr-1">
+                <div className="flex flex-col gap-2">
                   {selectedGuests.map((r) => (
                     <div
                       key={r.id}
@@ -1262,8 +1316,7 @@ export default function AdminApp() {
                             <>
                               <a
                                 href={whatsappLink(sendNumber(r), messageDraft, r)}
-                                onClick={() => markOpened(r.id, sendNumber(r) || undefined)}
-                                onAuxClick={(e) => e.button === 1 && markOpened(r.id, sendNumber(r) || undefined)}
+                                onClick={(e) => openAndTick(e, r.id, sendNumber(r) || undefined)}
                                 className={`px-3 py-1.5 text-cream border-none rounded-[2px] text-[12.5px] tracking-[.1em] uppercase no-underline ${
                                   sentIds.has(r.id) ? "bg-[#9AA89F]" : "bg-[#2E7D5B]"
                                 }`}
@@ -1272,8 +1325,7 @@ export default function AdminApp() {
                               </a>
                               <a
                                 href={whatsappWebLink(sendNumber(r), messageDraft, r)}
-                                onClick={() => markOpened(r.id, sendNumber(r) || undefined)}
-                                onAuxClick={(e) => e.button === 1 && markOpened(r.id, sendNumber(r) || undefined)}
+                                onClick={(e) => openAndTick(e, r.id, sendNumber(r) || undefined)}
                                 target="_blank"
                                 rel="noreferrer"
                                 title="Open in WhatsApp Web instead"
@@ -1285,8 +1337,7 @@ export default function AdminApp() {
                           )}
                           <a
                             href={whatsappLink(null, messageDraft, r)}
-                            onClick={() => markOpened(r.id, "picked in WhatsApp")}
-                            onAuxClick={(e) => e.button === 1 && markOpened(r.id, "picked in WhatsApp")}
+                            onClick={(e) => openAndTick(e, r.id, "picked in WhatsApp")}
                             title="Open WhatsApp with the message typed in, and choose the contact yourself"
                             className="px-2.5 py-1.5 bg-transparent border border-[#2E7D5B] text-[#2E7D5B] rounded-[2px] text-[12px] tracking-[.08em] uppercase no-underline"
                           >
@@ -1311,8 +1362,7 @@ export default function AdminApp() {
                           {r.email && (
                             <a
                               href={emailLink(r.email, emailSubject(messageType, messageEvent), messageDraft, r)}
-                              onClick={() => markOpened(r.id, r.email || undefined)}
-                              onAuxClick={(e) => e.button === 1 && markOpened(r.id, r.email || undefined)}
+                              onClick={(e) => openAndTick(e, r.id, r.email || undefined)}
                               className="px-3 py-1.5 bg-transparent border border-maroon text-maroon rounded-[2px] text-[12.5px] tracking-[.1em] uppercase no-underline"
                             >
                               Email
@@ -1421,8 +1471,7 @@ export default function AdminApp() {
                       {r.phone && !(needsRoom && !r.room?.number) && (
                         <a
                           href={whatsappLink(r.phone, messageDraft, r)}
-                          onClick={() => markOpened(r.id, r.phone || undefined)}
-                          onAuxClick={(e) => e.button === 1 && markOpened(r.id, r.phone || undefined)}
+                          onClick={(e) => openAndTick(e, r.id, r.phone || undefined)}
                           title={`Send ${r.name} a WhatsApp message`}
                           className="shrink-0 text-[12px] tracking-[.06em] uppercase text-[#2E7D5B] border-none no-underline"
                         >
