@@ -16,6 +16,8 @@ export interface EventDef {
   dateFull: string;
   time: string;
   timeShort?: string;
+  // optional step-by-step timings for the guest itinerary (e.g. Baraat, then Phera)
+  steps?: { time: string; label: string; where: string }[];
   venue: string;
   place: string;
   card: string;

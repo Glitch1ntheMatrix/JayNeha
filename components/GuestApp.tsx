@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { EVENT_MAP, ATTIRE, WEDDING_DATE_ISO } from "@/lib/events";
+import { EVENT_MAP, EVENTS, ATTIRE, WEDDING_DATE_ISO } from "@/lib/events";
 import { EventKey, GuestSession, RsvpAnswer } from "@/lib/types";
 import { SiteContent } from "@/lib/content";
 import Header from "./Header";
@@ -91,6 +91,21 @@ export default function GuestApp({
   // The resort stay starts with check-in on 11 Dec, so guests invited only to
   // the 12 Dec wedding day don't get the stay card unless a host gave them a room.
   const hasRevealedRoom = guest.roomsRevealed && Boolean(guest.room);
+  // Itinerary: every event this guest is invited to (minus ones they've declined),
+  // in date order and grouped by day.
+  const itineraryDays = useMemo(() => {
+    const order = EVENTS.map((e) => e.key);
+    const evs = myEvents
+      .filter((ev) => guest.rsvp.events[ev.key] !== "no")
+      .sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+    const days: { dateFull: string; dateLabel: string; events: typeof evs }[] = [];
+    for (const ev of evs) {
+      const day = days.find((d) => d.dateFull === ev.dateFull);
+      if (day) day.events.push(ev);
+      else days.push({ dateFull: ev.dateFull, dateLabel: ev.dateLabel, events: [ev] });
+    }
+    return days;
+  }, [myEvents, guest.rsvp.events]);
   const showStay =
     hasRevealedRoom || myEvents.some((ev) => ev.dateFull.startsWith("11 December"));
 
@@ -532,30 +547,88 @@ export default function GuestApp({
           <div className="pt-5 border-t border-border text-[15.5px] text-inkMuted">
             We&apos;ll share the schedule post RSVP due date. Do check this space again.
           </div>
-        ) : confirmedEvents.length ? (
-          <div className="border-t border-border">
-            {confirmedEvents.map((ev) => (
-              <div
-                key={ev.key}
-                className="grid gap-2 py-5 border-b border-border"
-                style={{ gridTemplateColumns: "150px 1fr" }}
-              >
-                <div className="text-sm tracking-[.08em] uppercase text-maroon font-semibold">
-                  {ev.dateLabel}
-                </div>
-                <div>
-                  <div className="font-display text-[20px] text-maroon">{ev.name}</div>
-                  <div className="mt-1 text-[15.5px] text-inkSoft">{ev.time}</div>
-                  <div className="text-[15.5px] text-inkMuted">
-                    {ev.venue}, {ev.place}
+        ) : itineraryDays.length ? (
+          <div className="flex flex-col gap-5">
+            {itineraryDays.map((day) => {
+              const [dayName, dayNum, month] = day.dateLabel.split(" ");
+              const isStayDay = day.dateFull.startsWith("11 December") && hasRevealedRoom && guest.room;
+              return (
+                <div
+                  key={day.dateFull}
+                  className="grid gap-4 md:gap-7 bg-creamCard border border-border rounded p-5 md:p-7 grid-cols-1 md:grid-cols-[120px_1fr]"
+                >
+                  <div className="flex md:flex-col items-baseline md:items-start gap-2 md:gap-0 md:border-r md:border-border md:pr-6">
+                    <div className="text-sm tracking-[.24em] uppercase text-brown font-medium">{dayName}</div>
+                    <div className="font-display text-[44px] md:text-[56px] leading-none text-maroon">{dayNum}</div>
+                    <div className="text-sm tracking-[.24em] uppercase text-inkMuted">{month} 2026</div>
+                  </div>
+                  <div className="flex flex-col">
+                    {isStayDay && (
+                      <div className="flex flex-col sm:flex-row sm:gap-4 pb-4 mb-4 border-b border-dashed border-border">
+                        <div className="sm:min-w-[160px] shrink-0 whitespace-nowrap text-[15.5px] font-medium text-ink">
+                          {guest.room?.checkIn && !/^11 dec/i.test(guest.room.checkIn) ? guest.room.checkIn : "Afternoon"}
+                        </div>
+                        <div className="text-[15.5px] text-inkSoft">
+                          <span className="font-medium text-ink">Check in</span> · Room {guest.room?.number}, Ikshana
+                          Resort, Lonavala
+                        </div>
+                      </div>
+                    )}
+                    {day.events.map((ev, i) => {
+                      const steps = ev.steps && ev.steps.length ? ev.steps : [{ time: ev.time, label: "", where: "" }];
+                      return (
+                        <div
+                          key={ev.key}
+                          className={`relative pl-5 ${i > 0 ? "mt-5 pt-5 border-t border-border" : ""}`}
+                        >
+                          <span
+                            className="absolute left-0 top-1 bottom-1 w-[4px] rounded-full"
+                            style={{ background: ev.accent, top: i > 0 ? "1.5rem" : "0.25rem" }}
+                            aria-hidden="true"
+                          />
+                          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                            <div className="font-display text-[23px] md:text-[26px] leading-tight" style={{ color: ev.accentDark }}>
+                              {ev.name}
+                            </div>
+                            {guest.rsvp.events[ev.key] === "yes" ? (
+                              <span className="text-[12px] tracking-[.14em] uppercase text-[#2E7D5B]">Attending</span>
+                            ) : (
+                              <span className="text-[12px] tracking-[.14em] uppercase text-inkMuted">Awaiting your RSVP</span>
+                            )}
+                          </div>
+                          <div className="mt-2.5 flex flex-col gap-1.5">
+                            {steps.map((st) => (
+                              <div key={st.time + st.label} className="flex flex-col sm:flex-row sm:gap-4">
+                                <div className="sm:min-w-[160px] shrink-0 whitespace-nowrap text-[15.5px] font-medium text-ink">
+                                  {st.time}
+                                </div>
+                                <div className="text-[15.5px] text-inkSoft">
+                                  {st.label && <span className="text-ink">{st.label} · </span>}
+                                  {st.where}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                          <div className="mt-2 text-[14.5px] text-inkMuted">
+                            <span aria-hidden="true">📍 </span>
+                            {ev.steps && ev.steps.length ? ev.place : `${ev.venue}, ${ev.place}`}
+                          </div>
+                          {ev.dress && (
+                            <div className="mt-2 inline-block px-2.5 py-1 rounded-full text-[12.5px] tracking-[.08em] uppercase border border-border text-inkSoft bg-cream">
+                              Dress: {ev.dress}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         ) : (
           <div className="pt-5 border-t border-border text-[15.5px] text-inkMuted">
-            Say yes to an invitation above and it will appear here.
+            Your events will appear here.
           </div>
         )}
       </div>

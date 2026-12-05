@@ -92,6 +92,10 @@ export const EVENTS: EventDef[] = [
     dateFull: "12 December, Saturday 2026",
     time: "Baraat 3:00 PM at the Lobby · Varmala & Phera 4:30 PM onwards at Vaayuvan Terrace",
     timeShort: "Baraat 3:00 PM · Phera 4:30 PM",
+    steps: [
+      { time: "3:00 PM", label: "Baraat", where: "Lobby" },
+      { time: "4:30 PM onwards", label: "Varmala & Phera", where: "Vaayuvan Terrace" },
+    ],
     venue: "Lobby & Vaayuvan Terrace",
     place: "Ikshana Resort, Lonavala",
     card: "/cards/pheras.jpg",
