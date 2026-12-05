@@ -1059,6 +1059,7 @@ export default function AdminApp() {
                           <a
                             href={nextLink}
                             onClick={() => markOpened(nextGuest.id, sendNumber(nextGuest) || nextGuest.email || undefined)}
+                            onAuxClick={(e) => e.button === 1 && markOpened(nextGuest.id, sendNumber(nextGuest) || nextGuest.email || undefined)}
                             autoFocus
                             className="px-5 py-3 bg-[#2E7D5B] text-cream rounded-[2px] text-[14px] tracking-[.12em] uppercase no-underline"
                           >
@@ -1074,6 +1075,7 @@ export default function AdminApp() {
                           <a
                             href={whatsappLink(null, messageDraft, nextGuest)}
                             onClick={() => markOpened(nextGuest.id, "picked in WhatsApp")}
+                            onAuxClick={(e) => e.button === 1 && markOpened(nextGuest.id, "picked in WhatsApp")}
                             title="Open WhatsApp with the message typed in, and choose the contact yourself"
                             className="px-3 py-1.5 bg-transparent border border-[#2E7D5B] text-[#2E7D5B] rounded-[2px] text-[12.5px] tracking-[.1em] uppercase no-underline"
                           >
@@ -1203,6 +1205,7 @@ export default function AdminApp() {
                               <a
                                 href={whatsappLink(sendNumber(r), messageDraft, r)}
                                 onClick={() => markOpened(r.id, sendNumber(r) || undefined)}
+                                onAuxClick={(e) => e.button === 1 && markOpened(r.id, sendNumber(r) || undefined)}
                                 className={`px-3 py-1.5 text-cream border-none rounded-[2px] text-[12.5px] tracking-[.1em] uppercase no-underline ${
                                   sentIds.has(r.id) ? "bg-[#9AA89F]" : "bg-[#2E7D5B]"
                                 }`}
@@ -1212,6 +1215,7 @@ export default function AdminApp() {
                               <a
                                 href={whatsappWebLink(sendNumber(r), messageDraft, r)}
                                 onClick={() => markOpened(r.id, sendNumber(r) || undefined)}
+                                onAuxClick={(e) => e.button === 1 && markOpened(r.id, sendNumber(r) || undefined)}
                                 target="_blank"
                                 rel="noreferrer"
                                 title="Open in WhatsApp Web instead"
@@ -1224,6 +1228,7 @@ export default function AdminApp() {
                           <a
                             href={whatsappLink(null, messageDraft, r)}
                             onClick={() => markOpened(r.id, "picked in WhatsApp")}
+                            onAuxClick={(e) => e.button === 1 && markOpened(r.id, "picked in WhatsApp")}
                             title="Open WhatsApp with the message typed in, and choose the contact yourself"
                             className="px-2.5 py-1.5 bg-transparent border border-[#2E7D5B] text-[#2E7D5B] rounded-[2px] text-[12px] tracking-[.08em] uppercase no-underline"
                           >
@@ -1236,10 +1241,20 @@ export default function AdminApp() {
                           >
                             {altPhones[r.id] ? "Change number" : "Other number"}
                           </button>
+                          {!sentIds.has(r.id) && (
+                            <button
+                              onClick={() => markOpened(r.id, "marked by hand")}
+                              title="Tick this guest as sent (e.g. you messaged them another way)"
+                              className="px-2.5 py-1.5 bg-transparent border border-[#2E7D5B] text-[#2E7D5B] rounded-[2px] text-[12px] tracking-[.08em] uppercase cursor-pointer"
+                            >
+                              ✓ Mark sent
+                            </button>
+                          )}
                           {r.email && (
                             <a
                               href={emailLink(r.email, emailSubject(messageType, messageEvent), messageDraft, r)}
                               onClick={() => markOpened(r.id, r.email || undefined)}
+                              onAuxClick={(e) => e.button === 1 && markOpened(r.id, r.email || undefined)}
                               className="px-3 py-1.5 bg-transparent border border-maroon text-maroon rounded-[2px] text-[12.5px] tracking-[.1em] uppercase no-underline"
                             >
                               Email
@@ -1348,10 +1363,12 @@ export default function AdminApp() {
                       {r.phone && !(needsRoom && !r.room?.number) && (
                         <a
                           href={whatsappLink(r.phone, messageDraft, r)}
+                          onClick={() => markOpened(r.id, r.phone || undefined)}
+                          onAuxClick={(e) => e.button === 1 && markOpened(r.id, r.phone || undefined)}
                           title={`Send ${r.name} a WhatsApp message`}
                           className="shrink-0 text-[12px] tracking-[.06em] uppercase text-[#2E7D5B] border-none no-underline"
                         >
-                          Remind
+                          {sentIds.has(r.id) ? "Remind ✓" : "Remind"}
                         </a>
                       )}
                     </div>
