@@ -568,7 +568,8 @@ export default function AdminApp() {
 
   function selectWithRoom() {
     setSelectEvent("");
-    setSelectedIds(new Set(rows.filter((r) => r.room?.number && (r.phone || r.email)).map((r) => r.id)));
+    // everyone with a room - guests with no number on file can still be sent via "Pick contact"
+    setSelectedIds(new Set(rows.filter((r) => r.room?.number).map((r) => r.id)));
     setShowReminders(true);
   }
 
@@ -578,7 +579,7 @@ export default function AdminApp() {
     setSelectedIds(
       new Set(
         rows
-          .filter((r) => r.invited.includes(eventKey) && r.events[eventKey] !== "no" && (r.phone || r.email))
+          .filter((r) => r.invited.includes(eventKey) && r.events[eventKey] !== "no")
           .map((r) => r.id)
       )
     );
@@ -684,15 +685,17 @@ export default function AdminApp() {
   const selectedGuests = rows.filter((r) => selectedIds.has(r.id));
   const needsRoom = usesRoom(messageDraft);
   // "Open next guest": everyone selected who can actually be sent this message
-  const queue = selectedGuests.filter(
-    (r) => (sendNumber(r) || r.email) && !(needsRoom && !r.room?.number)
-  );
+  // Guests with no number or email are still in the queue: for them WhatsApp opens with the
+  // message typed in and you pick the contact.
+  const queue = selectedGuests.filter((r) => !(needsRoom && !r.room?.number));
   const queueDone = queue.filter((r) => sentIds.has(r.id) || skippedIds.has(r.id)).length;
   const nextGuest = queue.find((r) => !sentIds.has(r.id) && !skippedIds.has(r.id)) || null;
   const nextLink = nextGuest
     ? sendNumber(nextGuest)
       ? whatsappLink(sendNumber(nextGuest), messageDraft, nextGuest)
-      : emailLink(nextGuest.email || "", emailSubject(messageType, messageEvent), messageDraft, nextGuest)
+      : nextGuest.email
+        ? emailLink(nextGuest.email, emailSubject(messageType, messageEvent), messageDraft, nextGuest)
+        : whatsappLink(null, messageDraft, nextGuest)
     : "";
 
   return (
@@ -1058,8 +1061,8 @@ export default function AdminApp() {
                         <>
                           <a
                             href={nextLink}
-                            onClick={() => markOpened(nextGuest.id, sendNumber(nextGuest) || nextGuest.email || undefined)}
-                            onAuxClick={(e) => e.button === 1 && markOpened(nextGuest.id, sendNumber(nextGuest) || nextGuest.email || undefined)}
+                            onClick={() => markOpened(nextGuest.id, sendNumber(nextGuest) || nextGuest.email || "picked in WhatsApp")}
+                            onAuxClick={(e) => e.button === 1 && markOpened(nextGuest.id, sendNumber(nextGuest) || nextGuest.email || "picked in WhatsApp")}
                             autoFocus
                             className="px-5 py-3 bg-[#2E7D5B] text-cream rounded-[2px] text-[14px] tracking-[.12em] uppercase no-underline"
                           >
@@ -1069,7 +1072,11 @@ export default function AdminApp() {
                             Next: <strong className="font-medium">{nextGuest.name}</strong>
                             <span className="text-inkMuted">
                               {" "}
-                              {sendNumber(nextGuest) ? `(WhatsApp ${sendNumber(nextGuest)})` : "(email)"}
+                              {sendNumber(nextGuest)
+                                ? `(WhatsApp ${sendNumber(nextGuest)})`
+                                : nextGuest.email
+                                  ? "(email)"
+                                  : "(no number on file - WhatsApp opens for you to pick the contact)"}
                             </span>
                           </span>
                           <a
