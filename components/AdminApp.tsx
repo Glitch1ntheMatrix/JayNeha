@@ -1142,9 +1142,9 @@ export default function AdminApp() {
                   {selectedGuests.map((r) => (
                     <div
                       key={r.id}
-                      className="flex items-center justify-between gap-3 px-3 py-2 bg-creamCard rounded-sm text-[14.5px] text-inkSoft"
+                      className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 bg-creamCard rounded-sm text-[14.5px] text-inkSoft"
                     >
-                      <span>
+                      <span className="min-w-[180px] flex-1">
                         {sentIds.has(r.id) && (
                           <span className="text-[#2E7D5B]" title={sentAt[r.id] ? `Sent ${new Date(sentAt[r.id]).toLocaleString()}` : undefined}>
                             ✓{" "}
@@ -1175,7 +1175,7 @@ export default function AdminApp() {
                       {needsRoom && !r.room?.number ? (
                         <span className="px-3 py-1.5 text-[12.5px] tracking-[.1em] uppercase text-inkMuted">No room yet</span>
                       ) : altEditing === r.id ? (
-                        <span className="shrink-0 flex flex-wrap items-center gap-2">
+                        <span className="flex flex-wrap items-center gap-2">
                           <input
                             value={altDraft}
                             onChange={(e) => setAltDraft(e.target.value)}
@@ -1206,7 +1206,7 @@ export default function AdminApp() {
                           </button>
                         </span>
                       ) : (
-                        <span className="shrink-0 flex flex-wrap items-center justify-end gap-2">
+                        <span className="flex flex-wrap items-center gap-2">
                           {sendNumber(r) && (
                             <>
                               <a
