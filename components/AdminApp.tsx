@@ -109,6 +109,15 @@ function emailLink(email: string, subject: string, template: string, g: GuestFie
   return `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
+// Every invited event answered "no" (or invited to nothing): shown greyed out at the end.
+function notComing(r: AdminRow): boolean {
+  return r.invited.every((k) => r.events[k] === "no");
+}
+
+function attending(r: AdminRow): boolean {
+  return r.invited.some((k) => r.events[k] === "yes");
+}
+
 const EVENT_SHORT: Record<EventKey, string> = {
   kirtan: "KIR",
   bridalShower: "BS",
@@ -475,7 +484,10 @@ export default function AdminApp() {
     if (filter === "waiting") list = list.filter((r) => r.answered === 0);
     if (filter === "room") list = list.filter((r) => r.room?.number);
     if (filter === "dj") list = list.filter((r) => r.djOn);
-    return list.slice(0, 300);
+    if (filter === "attending") list = list.filter(attending);
+    if (filter === "notComing") list = list.filter(notComing);
+    // guests who aren't coming to anything go to the end
+    return [...list.filter((r) => !notComing(r)), ...list.filter(notComing)];
   }, [rows, search, filter]);
 
   function copyCodes() {
@@ -513,7 +525,11 @@ export default function AdminApp() {
     setSelectEvent(eventKey);
     if (!eventKey) return;
     setSelectedIds(
-      new Set(rows.filter((r) => r.invited.includes(eventKey) && (r.phone || r.email)).map((r) => r.id))
+      new Set(
+        rows
+          .filter((r) => r.invited.includes(eventKey) && r.events[eventKey] !== "no" && (r.phone || r.email))
+          .map((r) => r.id)
+      )
     );
     setShowReminders(true);
   }
@@ -1022,6 +1038,8 @@ export default function AdminApp() {
               className="p-[11px] border border-borderInput rounded-[2px] bg-creamCard text-ink"
             >
               <option value="all">All guests</option>
+              <option value="attending">Attending (any Yes)</option>
+              <option value="notComing">Not coming</option>
               <option value="answered">Answered</option>
               <option value="waiting">Not answered</option>
               <option value="room">Has a room</option>
@@ -1073,8 +1091,11 @@ export default function AdminApp() {
             {shown.map((r) => (
               <div key={r.id}>
                 <div
-                  className="grid border-b border-[#F0E4D0] text-[15.5px] text-inkSoft items-center"
+                  className={`grid border-b border-[#F0E4D0] text-[15.5px] text-inkSoft items-center ${
+                    notComing(r) ? "opacity-45 bg-[#F3EEE6]" : ""
+                  }`}
                   style={{ gridTemplateColumns: "32px 200px 90px 140px 170px repeat(7,44px) 150px 80px 70px", minWidth: 1322 }}
+                  title={notComing(r) ? "Not coming to any event" : undefined}
                 >
                   <div className="px-1.5 py-2.5 flex justify-center">
                     <input
@@ -1086,7 +1107,9 @@ export default function AdminApp() {
                   </div>
                   <div className="px-3.5 py-2.5">
                     {r.name}
-                    <div className="text-[14.5px] text-inkMuted">{r.city || "—"}</div>
+                    <div className="text-[14.5px] text-inkMuted">
+                      {notComing(r) ? "Not coming" : r.city || "—"}
+                    </div>
                   </div>
                   <div className="px-3.5 py-2.5 font-mono tracking-[.1em] text-maroon">{r.code}</div>
                   <div className="px-3.5 py-2.5 text-[15.5px] text-inkMuted">{r.group || "—"}</div>
@@ -1244,8 +1267,8 @@ export default function AdminApp() {
             ))}
           </div>
           <div className="mt-3.5 text-[15.5px] text-inkMuted">
-            {shown.length} of {rows.length} guests
-            {rows.length > 300 ? ", showing the first 300" : ""}
+            {shown.length} of {rows.length} guests · {rows.filter(attending).length} attending ·{" "}
+            {rows.filter(notComing).length} not coming (greyed out at the end)
           </div>
         </div>
       )}
