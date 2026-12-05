@@ -113,13 +113,23 @@ export async function GET() {
     ])
   ) as Record<EventKey, { invited: number; confirmed: number }>;
 
+  // Room totals come from the rooms table (the hotel's 100-room inventory, loaded from the
+  // tracker's rooms sheet). Without it, fall back to counting distinct rooms given to guests
+  // (a couple or family shares one room).
+  const { data: roomRows } = await supabaseAdmin.from("rooms").select("status");
+  const inventory = (roomRows || []) as { status: string }[];
+  const assignedInGuests = new Set(
+    guests.map((g: GuestRow) => (g.room_number || "").trim()).filter(Boolean)
+  ).size;
+  const roomsHeld = inventory.length
+    ? inventory.filter((r) => r.status.toLowerCase() === "assigned").length
+    : assignedInGuests;
+
   const stats = {
     guests: guests.length,
     events: eventStats,
-    // distinct rooms (a couple or family shares one room), plus how many guests are in them
-    roomsHeld: new Set(
-      guests.map((g: GuestRow) => (g.room_number || "").trim()).filter(Boolean)
-    ).size,
+    roomsHeld,
+    roomsTotal: inventory.length || null,
     guestsInRooms: guests.filter((g: GuestRow) => (g.room_number || "").trim()).length,
   };
 

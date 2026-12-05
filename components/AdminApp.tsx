@@ -227,6 +227,7 @@ interface Stats {
   events: Record<EventKey, EventStat>;
   roomsHeld: number;
   guestsInRooms?: number;
+  roomsTotal?: number | null;
 }
 
 export default function AdminApp() {
@@ -618,11 +619,15 @@ export default function AdminApp() {
               );
             })}
             <div className="bg-creamCard border border-border rounded-sm px-4 py-4">
-              <div className="font-display text-2xl text-maroon leading-none">{stats.roomsHeld}</div>
-              <div className="text-sm tracking-[.14em] uppercase text-inkMuted mt-1.5">Rooms held</div>
-              {stats.guestsInRooms !== undefined && (
-                <div className="text-[13px] text-inkMuted mt-1">{stats.guestsInRooms} guests staying</div>
-              )}
+              <div className="font-display text-2xl text-maroon leading-none">
+                {stats.roomsHeld}
+                {stats.roomsTotal ? <span className="text-base text-inkMuted"> / {stats.roomsTotal}</span> : null}
+              </div>
+              <div className="text-sm tracking-[.14em] uppercase text-inkMuted mt-1.5">Rooms assigned</div>
+              <div className="text-[13px] text-inkMuted mt-1">
+                {stats.roomsTotal ? `${stats.roomsTotal - stats.roomsHeld} available · ` : ""}
+                {stats.guestsInRooms ?? 0} guests staying
+              </div>
             </div>
           </div>
 
