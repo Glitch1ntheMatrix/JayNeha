@@ -276,9 +276,19 @@ export default function AdminApp() {
   const [messageType, setMessageType] = useState<MessageType>("kirtanUpdate");
   const [messageEvent, setMessageEvent] = useState<EventKey | "">("");
   const [messageDraft, setMessageDraft] = useState(buildTemplate("kirtanUpdate", ""));
+  // Which message the ticks belong to. Ready-made messages keep their ticks even if the
+  // wording is edited; a custom message is identified by its text.
+  const messageKey = useMemo(() => {
+    if (messageType === "event") return `event:${messageEvent || "none"}`;
+    if (messageType !== "custom") return messageType;
+    let h = 0;
+    for (let i = 0; i < messageDraft.length; i++) h = (h * 31 + messageDraft.charCodeAt(i)) | 0;
+    return `custom:${(h >>> 0).toString(36)}`;
+  }, [messageType, messageEvent, messageDraft]);
   const [selectEvent, setSelectEvent] = useState<EventKey | "">("");
   const [sentIds, setSentIds] = useState<Set<number>>(new Set());
   const [skippedIds, setSkippedIds] = useState<Set<number>>(new Set());
+  const [sentAt, setSentAt] = useState<Record<number, string>>({});
   // per-guest "send to a different number" (this session only, unless saved)
   const [altPhones, setAltPhones] = useState<Record<number, string>>({});
   const [altEditing, setAltEditing] = useState<number | null>(null);
@@ -334,6 +344,25 @@ export default function AdminApp() {
       body: JSON.stringify({ scheduleRevealed: next }),
     });
   }
+
+  // Load the saved ticks for the message currently chosen.
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`/api/admin/sends?key=${encodeURIComponent(messageKey)}`)
+      .then((res) => (res.ok ? res.json() : { sends: [] }))
+      .then((data: { sends?: { guestId: number; status: string; at: string }[] }) => {
+        if (cancelled) return;
+        const sends = data.sends || [];
+        setSentIds(new Set(sends.filter((x) => x.status === "sent").map((x) => x.guestId)));
+        setSkippedIds(new Set(sends.filter((x) => x.status === "skipped").map((x) => x.guestId)));
+        setSentAt(Object.fromEntries(sends.map((x) => [x.guestId, x.at])));
+        setLastOpenedId(null);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [messageKey]);
 
   useEffect(() => {
     loadGuests();
@@ -556,9 +585,20 @@ export default function AdminApp() {
     setShowReminders(true);
   }
 
-  function markOpened(id: number) {
+  // Ticks are saved per message, so they're still there when the list is opened again.
+  function saveSend(guestId: number, status: "sent" | "skipped" | null, sentTo?: string) {
+    fetch("/api/admin/sends", {
+      method: status ? "POST" : "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(status ? { key: messageKey, guestId, status, sentTo } : { key: messageKey, guestId }),
+    }).catch(() => {});
+  }
+
+  function markOpened(id: number, sentTo?: string) {
     setSentIds((s) => new Set(s).add(id));
+    setSentAt((m) => ({ ...m, [id]: new Date().toISOString() }));
     setLastOpenedId(id);
+    saveSend(id, "sent", sentTo);
   }
 
   // Undo a ✓ when a message didn't actually go (e.g. WhatsApp said "not on WhatsApp");
@@ -574,10 +614,12 @@ export default function AdminApp() {
       next.delete(id);
       return next;
     });
+    saveSend(id, null);
   }
 
   function skipGuest(id: number) {
     setSkippedIds((s) => new Set(s).add(id));
+    saveSend(id, "skipped");
   }
 
   function sendNumber(r: AdminRow): string | null {
@@ -622,8 +664,15 @@ export default function AdminApp() {
   }
 
   function restartQueue() {
+    if (!window.confirm("Clear every tick for this message? Use this only to send it to everyone again.")) return;
     setSentIds(new Set());
     setSkippedIds(new Set());
+    setSentAt({});
+    fetch("/api/admin/sends", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: messageKey }),
+    }).catch(() => {});
   }
 
   function clearSelection() {
@@ -1009,7 +1058,7 @@ export default function AdminApp() {
                         <>
                           <a
                             href={nextLink}
-                            onClick={() => markOpened(nextGuest.id)}
+                            onClick={() => markOpened(nextGuest.id, sendNumber(nextGuest) || nextGuest.email || undefined)}
                             autoFocus
                             className="px-5 py-3 bg-[#2E7D5B] text-cream rounded-[2px] text-[14px] tracking-[.12em] uppercase no-underline"
                           >
@@ -1024,7 +1073,7 @@ export default function AdminApp() {
                           </span>
                           <a
                             href={whatsappLink(null, messageDraft, nextGuest)}
-                            onClick={() => markOpened(nextGuest.id)}
+                            onClick={() => markOpened(nextGuest.id, "picked in WhatsApp")}
                             title="Open WhatsApp with the message typed in, and choose the contact yourself"
                             className="px-3 py-1.5 bg-transparent border border-[#2E7D5B] text-[#2E7D5B] rounded-[2px] text-[12.5px] tracking-[.1em] uppercase no-underline"
                           >
@@ -1087,9 +1136,18 @@ export default function AdminApp() {
                       className="flex items-center justify-between gap-3 px-3 py-2 bg-creamCard rounded-sm text-[14.5px] text-inkSoft"
                     >
                       <span>
-                        {sentIds.has(r.id) && <span className="text-[#2E7D5B]">✓ </span>}
+                        {sentIds.has(r.id) && (
+                          <span className="text-[#2E7D5B]" title={sentAt[r.id] ? `Sent ${new Date(sentAt[r.id]).toLocaleString()}` : undefined}>
+                            ✓{" "}
+                          </span>
+                        )}
                         {skippedIds.has(r.id) && !sentIds.has(r.id) && <span className="text-inkMuted">skipped · </span>}
                         {r.name}
+                        {sentIds.has(r.id) && sentAt[r.id] && (
+                          <span className="ml-2 text-[12.5px] text-inkMuted">
+                            sent {new Date(sentAt[r.id]).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
+                          </span>
+                        )}
                         {(sentIds.has(r.id) || skippedIds.has(r.id)) && (
                           <button
                             onClick={() => unmarkOpened(r.id)}
@@ -1144,7 +1202,7 @@ export default function AdminApp() {
                             <>
                               <a
                                 href={whatsappLink(sendNumber(r), messageDraft, r)}
-                                onClick={() => markOpened(r.id)}
+                                onClick={() => markOpened(r.id, sendNumber(r) || undefined)}
                                 className={`px-3 py-1.5 text-cream border-none rounded-[2px] text-[12.5px] tracking-[.1em] uppercase no-underline ${
                                   sentIds.has(r.id) ? "bg-[#9AA89F]" : "bg-[#2E7D5B]"
                                 }`}
@@ -1153,7 +1211,7 @@ export default function AdminApp() {
                               </a>
                               <a
                                 href={whatsappWebLink(sendNumber(r), messageDraft, r)}
-                                onClick={() => markOpened(r.id)}
+                                onClick={() => markOpened(r.id, sendNumber(r) || undefined)}
                                 target="_blank"
                                 rel="noreferrer"
                                 title="Open in WhatsApp Web instead"
@@ -1165,7 +1223,7 @@ export default function AdminApp() {
                           )}
                           <a
                             href={whatsappLink(null, messageDraft, r)}
-                            onClick={() => markOpened(r.id)}
+                            onClick={() => markOpened(r.id, "picked in WhatsApp")}
                             title="Open WhatsApp with the message typed in, and choose the contact yourself"
                             className="px-2.5 py-1.5 bg-transparent border border-[#2E7D5B] text-[#2E7D5B] rounded-[2px] text-[12px] tracking-[.08em] uppercase no-underline"
                           >
@@ -1181,7 +1239,7 @@ export default function AdminApp() {
                           {r.email && (
                             <a
                               href={emailLink(r.email, emailSubject(messageType, messageEvent), messageDraft, r)}
-                              onClick={() => markOpened(r.id)}
+                              onClick={() => markOpened(r.id, r.email || undefined)}
                               className="px-3 py-1.5 bg-transparent border border-maroon text-maroon rounded-[2px] text-[12.5px] tracking-[.1em] uppercase no-underline"
                             >
                               Email
