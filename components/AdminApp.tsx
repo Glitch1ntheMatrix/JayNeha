@@ -306,6 +306,52 @@ export default function AdminApp() {
     setMessageDraft(buildTemplate("event", eventKey));
   }
 
+  // Reopen on the message you were last working on: this browser's last choice, otherwise
+  // the message most recently sent from any device.
+  const [sendSummary, setSendSummary] = useState<Record<string, number>>({});
+  const [messageRestored, setMessageRestored] = useState(false);
+  useEffect(() => {
+    let saved: { type?: MessageType; event?: EventKey | ""; draft?: string } | null = null;
+    try {
+      saved = JSON.parse(window.localStorage.getItem("nj-admin-message") || "null");
+    } catch {
+      saved = null;
+    }
+    fetch("/api/admin/sends?summary=1")
+      .then((res) => (res.ok ? res.json() : {}))
+      .then((data: { summary?: Record<string, number>; lastKey?: string | null }) => {
+        setSendSummary(data.summary || {});
+        let type: MessageType | undefined = saved?.type;
+        let event: EventKey | "" = saved?.event || "";
+        if (!type && data.lastKey) {
+          if (data.lastKey.startsWith("event:")) {
+            type = "event";
+            event = data.lastKey.slice(6) as EventKey;
+          } else if (!data.lastKey.startsWith("custom:")) {
+            type = data.lastKey as MessageType;
+          }
+        }
+        if (type && MESSAGE_TYPES.some((t) => t.key === type)) {
+          setMessageType(type);
+          setMessageEvent(event);
+          setMessageDraft(type === "custom" ? saved?.draft || "" : buildTemplate(type, event));
+        }
+      })
+      .catch(() => {})
+      .finally(() => setMessageRestored(true));
+  }, []);
+  useEffect(() => {
+    if (!messageRestored) return;
+    try {
+      window.localStorage.setItem(
+        "nj-admin-message",
+        JSON.stringify({ type: messageType, event: messageEvent, draft: messageType === "custom" ? messageDraft : undefined })
+      );
+    } catch {
+      // private browsing etc. - nothing to remember
+    }
+  }, [messageRestored, messageType, messageEvent, messageDraft]);
+
   async function loadGuests() {
     const res = await fetch("/api/admin/guests");
     if (!res.ok) return;
@@ -596,6 +642,7 @@ export default function AdminApp() {
   }
 
   function markOpened(id: number, sentTo?: string) {
+    if (!sentIds.has(id)) setSendSummary((m) => ({ ...m, [messageKey]: (m[messageKey] || 0) + 1 }));
     setSentIds((s) => new Set(s).add(id));
     setSentAt((m) => ({ ...m, [id]: new Date().toISOString() }));
     setLastOpenedId(id);
@@ -605,6 +652,7 @@ export default function AdminApp() {
   // Undo a ✓ when a message didn't actually go (e.g. WhatsApp said "not on WhatsApp");
   // the guest goes back into the "Open next guest" queue.
   function unmarkOpened(id: number) {
+    if (sentIds.has(id)) setSendSummary((m) => ({ ...m, [messageKey]: Math.max(0, (m[messageKey] || 0) - 1) }));
     setSentIds((s) => {
       const next = new Set(s);
       next.delete(id);
@@ -669,6 +717,7 @@ export default function AdminApp() {
     setSentIds(new Set());
     setSkippedIds(new Set());
     setSentAt({});
+    setSendSummary((m) => ({ ...m, [messageKey]: 0 }));
     fetch("/api/admin/sends", {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
@@ -958,6 +1007,7 @@ export default function AdminApp() {
                   {MESSAGE_TYPES.map((t) => (
                     <option key={t.key} value={t.key}>
                       {t.label}
+                      {t.key !== "event" && t.key !== "custom" && sendSummary[t.key] ? ` (${sendSummary[t.key]} sent)` : ""}
                     </option>
                   ))}
                 </select>
@@ -971,6 +1021,7 @@ export default function AdminApp() {
                     {EVENT_KEYS.map((key) => (
                       <option key={key} value={key}>
                         {EVENT_MAP[key].name}
+                        {sendSummary[`event:${key}`] ? ` (${sendSummary[`event:${key}`]} sent)` : ""}
                       </option>
                     ))}
                   </select>

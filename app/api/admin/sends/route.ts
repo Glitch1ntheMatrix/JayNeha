@@ -8,6 +8,7 @@ import { supabaseAdmin } from "@/lib/supabase";
  * One row per guest per message (e.g. "kirtanUpdate", "room", "event:haldi").
  *
  *   GET    ?key=...                            -> { sends: [{ guestId, status, sentTo, at }] }
+ *   GET    ?summary=1                          -> { summary: { [key]: sentCount }, lastKey }
  *   POST   { key, guestId, status, sentTo? }   -> marks one guest sent / skipped
  *   DELETE { key, guestId? }                   -> clears one guest, or the whole message
  */
@@ -18,6 +19,23 @@ function badKey(key: unknown): boolean {
 export async function GET(req: NextRequest) {
   if (!(await verifyAdminSession())) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+  }
+  if (req.nextUrl.searchParams.get("summary")) {
+    const { data, error } = await supabaseAdmin
+      .from("message_sends")
+      .select("message_key, status, updated_at");
+    if (error) return NextResponse.json({ error: "Could not load sends." }, { status: 500 });
+    const summary: Record<string, number> = {};
+    let lastKey: string | null = null;
+    let lastAt = "";
+    for (const r of data || []) {
+      if (r.status === "sent") summary[r.message_key] = (summary[r.message_key] || 0) + 1;
+      if (r.updated_at > lastAt) {
+        lastAt = r.updated_at;
+        lastKey = r.message_key;
+      }
+    }
+    return NextResponse.json({ summary, lastKey });
   }
   const key = req.nextUrl.searchParams.get("key");
   if (badKey(key)) return NextResponse.json({ error: "Invalid key." }, { status: 400 });
