@@ -253,6 +253,7 @@ export default function AdminApp() {
   const [messageDraft, setMessageDraft] = useState(buildTemplate("kirtanUpdate", ""));
   const [selectEvent, setSelectEvent] = useState<EventKey | "">("");
   const [sentIds, setSentIds] = useState<Set<number>>(new Set());
+  const [skippedIds, setSkippedIds] = useState<Set<number>>(new Set());
 
   function changeMessageType(type: MessageType) {
     setMessageType(type);
@@ -521,6 +522,15 @@ export default function AdminApp() {
     setSentIds((s) => new Set(s).add(id));
   }
 
+  function skipGuest(id: number) {
+    setSkippedIds((s) => new Set(s).add(id));
+  }
+
+  function restartQueue() {
+    setSentIds(new Set());
+    setSkippedIds(new Set());
+  }
+
   function clearSelection() {
     setSelectEvent("");
     setSelectedIds(new Set());
@@ -529,6 +539,15 @@ export default function AdminApp() {
 
   const selectedGuests = rows.filter((r) => selectedIds.has(r.id));
   const needsRoom = usesRoom(messageDraft);
+  // "Open next guest": everyone selected who can actually be sent this message
+  const queue = selectedGuests.filter((r) => (r.phone || r.email) && !(needsRoom && !r.room?.number));
+  const queueDone = queue.filter((r) => sentIds.has(r.id) || skippedIds.has(r.id)).length;
+  const nextGuest = queue.find((r) => !sentIds.has(r.id) && !skippedIds.has(r.id)) || null;
+  const nextLink = nextGuest
+    ? nextGuest.phone
+      ? whatsappLink(nextGuest.phone, messageDraft, nextGuest)
+      : emailLink(nextGuest.email || "", emailSubject(messageType, messageEvent), messageDraft, nextGuest)
+    : "";
 
   return (
     <AdminGate active="guests">
@@ -879,6 +898,58 @@ export default function AdminApp() {
                     ].join(" · ")}
                   </span>
                 </div>
+                {queue.length > 0 && (
+                  <div className="mb-4 px-4 py-4 bg-creamCard border border-[#2E7D5B]/40 rounded-sm">
+                    <div className="flex flex-wrap items-center gap-3">
+                      {nextGuest ? (
+                        <>
+                          <a
+                            href={nextLink}
+                            onClick={() => markOpened(nextGuest.id)}
+                            autoFocus
+                            className="px-5 py-3 bg-[#2E7D5B] text-cream rounded-[2px] text-[14px] tracking-[.12em] uppercase no-underline"
+                          >
+                            Open next guest
+                          </a>
+                          <span className="text-[15.5px] text-inkSoft">
+                            Next: <strong className="font-medium">{nextGuest.name}</strong>
+                            <span className="text-inkMuted"> {nextGuest.phone ? "(WhatsApp)" : "(email)"}</span>
+                          </span>
+                          <button
+                            onClick={() => skipGuest(nextGuest.id)}
+                            className="px-3 py-1.5 bg-transparent border border-borderInput rounded-[2px] text-inkSoft text-[12.5px] tracking-[.1em] uppercase cursor-pointer"
+                          >
+                            Skip
+                          </button>
+                        </>
+                      ) : (
+                        <span className="text-[15.5px] text-[#2E7D5B] font-medium">All done ✓</span>
+                      )}
+                      <span className="ml-auto text-[14.5px] text-inkMuted">
+                        {queueDone} of {queue.length} done
+                        {queueDone > 0 && (
+                          <button
+                            onClick={restartQueue}
+                            className="ml-3 bg-transparent border-none p-0 text-[13px] text-inkMuted underline cursor-pointer"
+                          >
+                            start over
+                          </button>
+                        )}
+                      </span>
+                    </div>
+                    <div className="mt-2.5 h-1.5 bg-border rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-[#2E7D5B] transition-all"
+                        style={{ width: `${(queueDone / queue.length) * 100}%` }}
+                      />
+                    </div>
+                    <div className="mt-2.5 text-[13.5px] text-inkMuted">
+                      Click <strong className="text-inkSoft font-medium">Open next guest</strong>, press Enter in
+                      WhatsApp to send, then come back here (⌘ + Tab on a Mac) and press Enter again for the next
+                      guest - the button stays selected, so you don&apos;t need the mouse.
+                    </div>
+                  </div>
+                )}
                 <div className="flex flex-col gap-2 max-h-[360px] overflow-y-auto pr-1">
                   {selectedGuests.map((r) => (
                     <div
@@ -887,6 +958,7 @@ export default function AdminApp() {
                     >
                       <span>
                         {sentIds.has(r.id) && <span className="text-[#2E7D5B]">✓ </span>}
+                        {skippedIds.has(r.id) && !sentIds.has(r.id) && <span className="text-inkMuted">skipped · </span>}
                         {r.name}
                         {!r.phone && !r.email && <span className="text-inkMuted"> — no phone or email on file</span>}
                       </span>
