@@ -17,17 +17,28 @@ const EVENT_KEYS: EventKey[] = [
   "pheras",
 ];
 
-type MessageType = "kirtanUpdate" | "rsvp" | "invite" | "event" | "custom";
+type MessageType = "kirtanUpdate" | "room" | "rsvp" | "invite" | "event" | "custom";
 const MESSAGE_TYPES: { key: MessageType; label: string }[] = [
   { key: "kirtanUpdate", label: "Kirtan date & venue update" },
+  { key: "room", label: "Room details" },
   { key: "rsvp", label: "RSVP reminder" },
   { key: "invite", label: "Invite" },
   { key: "event", label: "Event details" },
   { key: "custom", label: "Custom message" },
 ];
 
-// {name} and {code} are placeholders, filled in per-guest when a link is built.
+// {name}, {code}, {room}, {roomType} and {checkIn} are placeholders, filled in
+// per-guest when a link is built.
 function buildTemplate(type: MessageType, eventKey: EventKey | ""): string {
+  if (type === "room") {
+    let msg =
+      "Hi {name}! 🏨 Your room for Neha & Jay's wedding at Ikshana Resort, Lonavala is ready.\n\n" +
+      "*Room {room}* - {roomType}\nCheck-in: {checkIn}\n\n";
+    msg += SITE_URL
+      ? `You can also find this on ${SITE_URL} with your invite code {code}. `
+      : "You can also find this on the wedding website with your invite code {code}. ";
+    return msg + "See you soon!";
+  }
   if (type === "kirtanUpdate") {
     return (
       "Hi {name}! 🙏 A quick update about the Kirtan for Neha & Jay's wedding - the date has changed. " +
@@ -53,32 +64,48 @@ function buildTemplate(type: MessageType, eventKey: EventKey | ""): string {
   return msg;
 }
 
-function fillTemplate(template: string, name: string, code: string): string {
-  return template.replace(/\{name\}/g, name.split(" ")[0]).replace(/\{code\}/g, code);
+type GuestFields = Pick<AdminRow, "name" | "code" | "room">;
+
+const DEFAULT_CHECK_IN = "11 December, from the afternoon";
+
+function usesRoom(template: string): boolean {
+  return /\{(room|roomType|checkIn)\}/.test(template);
+}
+
+function fillTemplate(template: string, g: GuestFields): string {
+  return template
+    .replace(/\{name\}/g, g.name.split(" ")[0])
+    .replace(/\{code\}/g, g.code)
+    // drop " - {roomType}" altogether when a room has no type set
+    .replace(/ - \{roomType\}/g, g.room?.type ? ` - ${g.room.type}` : "")
+    .replace(/\{roomType\}/g, g.room?.type || "")
+    .replace(/\{checkIn\}/g, g.room?.checkIn || DEFAULT_CHECK_IN)
+    .replace(/\{room\}/g, g.room?.number || "");
 }
 
 // Opens the installed WhatsApp app (Mac, Windows, phone) straight into that guest's chat,
 // with the message typed in and ready to send.
-function whatsappLink(phone: string, template: string, name: string, code: string): string {
+function whatsappLink(phone: string, template: string, g: GuestFields): string {
   const digits = phone.replace(/[^\d]/g, "");
-  return `whatsapp://send?phone=${digits}&text=${encodeURIComponent(fillTemplate(template, name, code))}`;
+  return `whatsapp://send?phone=${digits}&text=${encodeURIComponent(fillTemplate(template, g))}`;
 }
 
 // Fallback for a device without the WhatsApp app: opens WhatsApp Web in the browser.
-function whatsappWebLink(phone: string, template: string, name: string, code: string): string {
+function whatsappWebLink(phone: string, template: string, g: GuestFields): string {
   const digits = phone.replace(/[^\d]/g, "");
-  return `https://wa.me/${digits}?text=${encodeURIComponent(fillTemplate(template, name, code))}`;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(fillTemplate(template, g))}`;
 }
 
 function emailSubject(type: MessageType, eventKey: EventKey | ""): string {
   if (type === "kirtanUpdate") return "Kirtan update - new date and venue details";
+  if (type === "room") return "Your room at Ikshana Resort - Neha & Jay's wedding";
   if (type === "event" && eventKey) return `Reminder: ${EVENT_MAP[eventKey].name}`;
   return "Neha & Jay's wedding";
 }
 
-function emailLink(email: string, subject: string, template: string, name: string, code: string): string {
+function emailLink(email: string, subject: string, template: string, g: GuestFields): string {
   // WhatsApp's *bold* markers read oddly in an email, so drop them.
-  const body = fillTemplate(template, name, code).replace(/\*/g, "");
+  const body = fillTemplate(template, g).replace(/\*/g, "");
   return `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
@@ -104,7 +131,7 @@ interface AdminRow {
   events: Partial<Record<EventKey, RsvpAnswer>>;
   answered: number;
   totalInvited: number;
-  room: { number: string; type: string } | null;
+  room: { number: string; type: string; checkIn: string } | null;
   djOn: boolean;
   meal: string | null;
   arrival: string | null;
@@ -405,7 +432,7 @@ export default function AdminApp() {
 
   function startEditRoom(row: AdminRow) {
     setEditingRoom(row.id);
-    setRoomDraft({ number: row.room?.number || "", roomType: row.room?.type || "", checkIn: "" });
+    setRoomDraft({ number: row.room?.number || "", roomType: row.room?.type || "", checkIn: row.room?.checkIn || "" });
   }
 
   async function saveRoom(id: number) {
@@ -418,7 +445,12 @@ export default function AdminApp() {
       setRows((rs) =>
         rs.map((r) =>
           r.id === id
-            ? { ...r, room: roomDraft.number ? { number: roomDraft.number, type: roomDraft.roomType } : null }
+            ? {
+                ...r,
+                room: roomDraft.number
+                  ? { number: roomDraft.number, type: roomDraft.roomType, checkIn: roomDraft.checkIn }
+                  : null,
+              }
             : r
         )
       );
@@ -470,6 +502,12 @@ export default function AdminApp() {
     setShowReminders(true);
   }
 
+  function selectWithRoom() {
+    setSelectEvent("");
+    setSelectedIds(new Set(rows.filter((r) => r.room?.number && (r.phone || r.email)).map((r) => r.id)));
+    setShowReminders(true);
+  }
+
   function selectInvitedTo(eventKey: EventKey | "") {
     setSelectEvent(eventKey);
     if (!eventKey) return;
@@ -490,6 +528,7 @@ export default function AdminApp() {
   }
 
   const selectedGuests = rows.filter((r) => selectedIds.has(r.id));
+  const needsRoom = usesRoom(messageDraft);
 
   return (
     <AdminGate active="guests">
@@ -731,8 +770,9 @@ export default function AdminApp() {
               <div className="text-[14px] text-inkMuted mb-3">
                 Choose a starting point, then edit freely. This is what every WhatsApp{" "}
                 <strong className="text-maroon font-medium">Remind</strong> link below sends -
-                per guest, per event, or in bulk. Use <code>{"{name}"}</code> and <code>{"{code}"}</code>{" "}
-                to insert a guest&apos;s first name and invite code.
+                per guest, per event, or in bulk. Use <code>{"{name}"}</code>, <code>{"{code}"}</code>,{" "}
+                <code>{"{room}"}</code>, <code>{"{roomType}"}</code> and <code>{"{checkIn}"}</code>{" "}
+                to insert a guest&apos;s first name, invite code and room details.
               </div>
               <div className="flex flex-wrap gap-3 mb-3">
                 <select
@@ -780,6 +820,12 @@ export default function AdminApp() {
               >
                 Select all pending
               </button>
+              <button
+                onClick={selectWithRoom}
+                className="px-3.5 py-2 bg-transparent border border-maroon rounded-[2px] text-maroon text-[13px] tracking-[.1em] uppercase cursor-pointer"
+              >
+                Select everyone with a room
+              </button>
               <select
                 value={selectEvent}
                 onChange={(e) => selectInvitedTo(e.target.value as EventKey | "")}
@@ -819,6 +865,12 @@ export default function AdminApp() {
                   just press Enter to send. <strong className="text-inkSoft font-medium">Email</strong> opens
                   your mail app with the same message. Buttons turn grey once opened, so you can see who is
                   done. If the app doesn&apos;t open, use <em>web</em> for WhatsApp Web instead.
+                  {needsRoom && !roomsRevealed && (
+                    <span className="block mt-1 text-maroon">
+                      Room details are still hidden on the website. Turn on &ldquo;Reveal room details to
+                      guests&rdquo; above so guests also see their room when they sign in.
+                    </span>
+                  )}
                   <span className="block mt-1">
                     {[
                       `${selectedGuests.filter((r) => r.phone).length} with a phone`,
@@ -839,10 +891,13 @@ export default function AdminApp() {
                         {!r.phone && !r.email && <span className="text-inkMuted"> — no phone or email on file</span>}
                       </span>
                       <span className="shrink-0 flex items-center gap-2">
-                        {r.phone && (
+                        {needsRoom && !r.room?.number && (
+                          <span className="px-3 py-1.5 text-[12.5px] tracking-[.1em] uppercase text-inkMuted">No room yet</span>
+                        )}
+                        {r.phone && !(needsRoom && !r.room?.number) && (
                           <>
                             <a
-                              href={whatsappLink(r.phone, messageDraft, r.name, r.code)}
+                              href={whatsappLink(r.phone, messageDraft, r)}
                               onClick={() => markOpened(r.id)}
                               className={`px-3 py-1.5 text-cream border-none rounded-[2px] text-[12.5px] tracking-[.1em] uppercase no-underline ${
                                 sentIds.has(r.id) ? "bg-[#9AA89F]" : "bg-[#2E7D5B]"
@@ -851,7 +906,7 @@ export default function AdminApp() {
                               WhatsApp
                             </a>
                             <a
-                              href={whatsappWebLink(r.phone, messageDraft, r.name, r.code)}
+                              href={whatsappWebLink(r.phone, messageDraft, r)}
                               onClick={() => markOpened(r.id)}
                               target="_blank"
                               rel="noreferrer"
@@ -862,9 +917,9 @@ export default function AdminApp() {
                             </a>
                           </>
                         )}
-                        {r.email && (
+                        {r.email && !(needsRoom && !r.room?.number) && (
                           <a
-                            href={emailLink(r.email, emailSubject(messageType, messageEvent), messageDraft, r.name, r.code)}
+                            href={emailLink(r.email, emailSubject(messageType, messageEvent), messageDraft, r)}
                             onClick={() => markOpened(r.id)}
                             className="px-3 py-1.5 bg-transparent border border-maroon text-maroon rounded-[2px] text-[12.5px] tracking-[.1em] uppercase no-underline"
                           >
@@ -966,9 +1021,9 @@ export default function AdminApp() {
                   <div className="px-3.5 py-2.5 text-[14.5px] text-inkMuted leading-snug">
                     <div className="flex items-center gap-1.5">
                       <span>{r.phone || "—"}</span>
-                      {r.phone && (
+                      {r.phone && !(needsRoom && !r.room?.number) && (
                         <a
-                          href={whatsappLink(r.phone, messageDraft, r.name, r.code)}
+                          href={whatsappLink(r.phone, messageDraft, r)}
                           title={`Send ${r.name} a WhatsApp message`}
                           className="shrink-0 text-[12px] tracking-[.06em] uppercase text-[#2E7D5B] border-none no-underline"
                         >

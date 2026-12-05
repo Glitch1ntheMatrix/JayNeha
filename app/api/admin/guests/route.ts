@@ -82,7 +82,9 @@ export async function GET() {
       events,
       answered: Object.keys(events).length,
       totalInvited: invited.length,
-      room: g.room_number ? { number: g.room_number, type: g.room_type || "" } : null,
+      room: g.room_number
+        ? { number: g.room_number, type: g.room_type || "", checkIn: g.room_check_in || "" }
+        : null,
       djOn: djOn(g),
       meal: g.meal_preference,
       arrival: g.arrival,
