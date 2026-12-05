@@ -116,7 +116,11 @@ export async function GET() {
   const stats = {
     guests: guests.length,
     events: eventStats,
-    roomsHeld: guests.filter((g: GuestRow) => g.room_number).length,
+    // distinct rooms (a couple or family shares one room), plus how many guests are in them
+    roomsHeld: new Set(
+      guests.map((g: GuestRow) => (g.room_number || "").trim()).filter(Boolean)
+    ).size,
+    guestsInRooms: guests.filter((g: GuestRow) => (g.room_number || "").trim()).length,
   };
 
   return NextResponse.json({ rows, stats });
